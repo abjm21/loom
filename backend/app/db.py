@@ -148,6 +148,7 @@ def _migrate_add_columns(eng) -> None:
         ("agents", "vpc_security_group_ids", "TEXT"),
         ("agents", "vpc_config_id", "INTEGER"),
         ("agents", "status_reason", "TEXT"),
+        ("agents", "framework", "VARCHAR DEFAULT 'strands'"),
     ]
 
     is_postgres = eng.dialect.name == "postgresql"

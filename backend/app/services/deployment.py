@@ -19,7 +19,15 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-AGENT_SOURCE_DIR = Path(__file__).resolve().parents[3] / "agents" / "strands_agent"
+_AGENTS_ROOT = Path(__file__).resolve().parents[3] / "agents"
+
+AGENT_SOURCE_DIRS: dict[str, Path] = {
+    "strands": _AGENTS_ROOT / "strands_agent",
+    "adk": _AGENTS_ROOT / "google_adk_agent",
+}
+
+# Backwards-compatible alias for the default framework.
+AGENT_SOURCE_DIR = AGENT_SOURCE_DIRS["strands"]
 
 
 def _merge_tags(
@@ -90,15 +98,17 @@ def _fix_console_script_shebangs(target_dir: str) -> None:
         logger.info("Fixed shebang for %s", script_name)
 
 
-def build_agent_artifact(region: str) -> tuple[str, str]:
+def build_agent_artifact(region: str, framework: str = "strands") -> tuple[str, str]:
     """
-    Build and upload the strands_agent artifact to S3.
+    Build and upload an agent artifact to S3.
 
-    Copies agents/strands_agent/src/ and pip-installs requirements.txt into
-    a temp directory, zips the contents, and uploads to S3.
+    Copies agents/{strands_agent,google_adk_agent}/src/ (per `framework`) and
+    pip-installs requirements.txt into a temp directory, zips the contents,
+    and uploads to S3.
 
     Args:
         region: AWS region name
+        framework: Agent framework to build ("strands" or "adk")
 
     Returns:
         Tuple of (bucket, s3_key) for the uploaded artifact
@@ -109,8 +119,12 @@ def build_agent_artifact(region: str) -> tuple[str, str]:
     if not bucket:
         raise ValueError("LOOM_ARTIFACT_BUCKET environment variable is not set")
 
-    src_dir = AGENT_SOURCE_DIR / "src"
-    requirements = AGENT_SOURCE_DIR / "requirements.txt"
+    agent_source_dir = AGENT_SOURCE_DIRS.get(framework)
+    if agent_source_dir is None:
+        raise ValueError(f"Unknown agent framework: {framework!r}")
+
+    src_dir = agent_source_dir / "src"
+    requirements = agent_source_dir / "requirements.txt"
 
     if not src_dir.is_dir():
         raise FileNotFoundError(f"Agent source directory not found: {src_dir}")
@@ -160,7 +174,7 @@ def build_agent_artifact(region: str) -> tuple[str, str]:
                     zf.write(full_path, arcname)
 
         # Upload to S3
-        s3_key = f"loom-artifacts/strands_agent/{timestamp}/agent.zip"
+        s3_key = f"loom-artifacts/{agent_source_dir.name}/{timestamp}/agent.zip"
         s3 = boto3.client("s3", region_name=region)
         s3.upload_file(zip_path, bucket, s3_key)
         logger.info("Uploaded artifact to s3://%s/%s", bucket, s3_key)

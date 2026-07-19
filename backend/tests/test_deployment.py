@@ -35,12 +35,19 @@ class TestBuildAgentArtifact(unittest.TestCase):
     @patch.dict(os.environ, {"LOOM_ARTIFACT_BUCKET": "my-bucket"})
     def test_build_agent_artifact_missing_source_dir(self, mock_subprocess, mock_shutil) -> None:
         """Test that missing agent source directory raises FileNotFoundError."""
-        with patch("app.services.deployment.AGENT_SOURCE_DIR") as mock_dir:
-            mock_src = MagicMock()
-            mock_src.is_dir.return_value = False
-            mock_dir.__truediv__ = MagicMock(return_value=mock_src)
+        mock_dir = MagicMock()
+        mock_src = MagicMock()
+        mock_src.is_dir.return_value = False
+        mock_dir.__truediv__ = MagicMock(return_value=mock_src)
+        with patch.dict("app.services.deployment.AGENT_SOURCE_DIRS", {"strands": mock_dir}):
             with self.assertRaises(FileNotFoundError):
                 build_agent_artifact("us-east-1")
+
+    def test_build_agent_artifact_unknown_framework(self) -> None:
+        """Test that an unrecognized framework raises ValueError."""
+        with patch.dict(os.environ, {"LOOM_ARTIFACT_BUCKET": "my-bucket"}):
+            with self.assertRaises(ValueError):
+                build_agent_artifact("us-east-1", framework="unknown")
 
 
 class TestCreateRuntime(unittest.TestCase):

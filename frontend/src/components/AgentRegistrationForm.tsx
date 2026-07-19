@@ -199,6 +199,7 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
   const [systemPrompt, setSystemPrompt] = useState("");
   const [modelId, setModelId] = useState("");
   const [selectedAllowedModelIds, setSelectedAllowedModelIds] = useState<string[]>([]);
+  const [selectedFramework, setSelectedFramework] = useState<string>("strands");
   const [selectedProvider, setSelectedProvider] = useState<string>("bedrock");
   const [providerApiKey, setProviderApiKey] = useState("");
   const [providerBaseUrl, setProviderBaseUrl] = useState("");
@@ -292,6 +293,7 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
       if (parsed.description) setDescription(parsed.description as string);
       if (parsed.system_prompt) setSystemPrompt(parsed.system_prompt as string);
       else if (parsed.persona) setSystemPrompt(parsed.persona as string);
+      if (typeof parsed.framework === "string") setSelectedFramework(parsed.framework);
       if (typeof parsed.provider === "string") setSelectedProvider(parsed.provider);
       if (typeof parsed.base_url === "string") setProviderBaseUrl(parsed.base_url);
       const importedAllowedModels = Array.isArray(parsed.allowed_models) ? (parsed.allowed_models as string[]) : undefined;
@@ -399,6 +401,9 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
   const selectedAuthConfig = authConfigs.find((c) => c.id.toString() === selectedAuthConfigId);
   const selectedVpcConfig = vpcConfigs.find((c) => c.id.toString() === vpcConfigId);
   const selectedProviderInfo = providers.find((p) => p.id === selectedProvider);
+  // Gemini is only wired up for ADK agents in this pass — the Strands agent's
+  // model builder doesn't recognize it as a provider.
+  const availableProviders = providers.filter((p) => p.id !== "gemini" || selectedFramework === "adk");
   const providerModels = selectedProvider === "litellm"
     ? litellmModels
     : models.filter((m) => !m.provider || m.provider === selectedProvider);
@@ -433,6 +438,28 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
       setDeploymentType("custom");
     }
   }, [selectedProviderInfo, deploymentType]);
+
+  // Managed Agent (harness) deployment is Strands/Bedrock-only — not wired
+  // up for the ADK agent framework.
+  useEffect(() => {
+    if (selectedFramework === "adk" && deploymentType === "managed") {
+      setDeploymentType("custom");
+    }
+  }, [selectedFramework, deploymentType]);
+
+  // Gemini is only available for ADK agents — fall back to Bedrock if the
+  // framework changes out from under a selected Gemini provider.
+  useEffect(() => {
+    if (selectedFramework !== "adk" && selectedProvider === "gemini") {
+      setSelectedProvider("bedrock");
+      setProviderApiKey("");
+      setProviderBaseUrl("");
+    }
+  }, [selectedFramework, selectedProvider]);
+
+  const handleFrameworkChange = (frameworkId: string) => {
+    setSelectedFramework(frameworkId);
+  };
 
   const handleProviderChange = (providerId: string) => {
     setSelectedProvider(providerId);
@@ -581,6 +608,7 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
         allowed_model_ids: selectedAllowedModelIds.length > 0
           ? (selectedAllowedModelIds.includes(modelId) ? selectedAllowedModelIds : [modelId, ...selectedAllowedModelIds])
           : undefined,
+        framework: selectedFramework,
         provider: selectedProvider,
         // Omit empty api_key/base_url so an edit that doesn't touch the
         // credential doesn't overwrite a previously-stored secret.
@@ -618,6 +646,7 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
       setSystemPrompt("");
       setModelId("");
       setSelectedAllowedModelIds([]);
+      setSelectedFramework("strands");
       setSelectedProvider("bedrock");
       setProviderApiKey("");
       setProviderBaseUrl("");
@@ -694,6 +723,7 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
                     if (parsed.description) setDescription(parsed.description);
                     if (parsed.system_prompt) setSystemPrompt(parsed.system_prompt);
                     else if (parsed.persona) setSystemPrompt(parsed.persona);
+                    if (typeof parsed.framework === "string") setSelectedFramework(parsed.framework);
                     // provider may be a flat string (legacy manifests / backend export) or
                     // a nested { id, base_url, api_key } object (current manifest format).
                     let providerId: string | undefined;
@@ -950,11 +980,45 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
                 />
               </section>
 
+              {/* Framework Selector */}
+              <section className="space-y-2">
+                <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Agent Framework</h4>
+                <div className="flex gap-3 flex-wrap">
+                  <label className="flex items-center gap-2 text-sm cursor-pointer">
+                    <input
+                      type="radio"
+                      name="framework"
+                      value="strands"
+                      checked={selectedFramework === "strands"}
+                      onChange={() => handleFrameworkChange("strands")}
+                      className="h-3.5 w-3.5"
+                    />
+                    <span>AWS Strands Agents</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-sm cursor-pointer">
+                    <input
+                      type="radio"
+                      name="framework"
+                      value="adk"
+                      checked={selectedFramework === "adk"}
+                      onChange={() => handleFrameworkChange("adk")}
+                      className="h-3.5 w-3.5"
+                    />
+                    <span>Google Agent Development Kit (ADK)</span>
+                  </label>
+                </div>
+                {selectedFramework === "adk" && (
+                  <p className="text-[10px] text-muted-foreground">
+                    A2A agents, Code Interpreter, and Managed Agent deployment are not yet available for ADK agents.
+                  </p>
+                )}
+              </section>
+
               {/* Provider Selector */}
               <section className="space-y-2">
                 <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Model Provider</h4>
                 <div className="flex gap-3 flex-wrap">
-                  {providers.map((p) => (
+                  {availableProviders.map((p) => (
                     <label
                       key={p.id}
                       className={`flex items-center gap-2 text-sm ${p.available ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}
@@ -1560,6 +1624,7 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
                     setDescription("");
                     setSystemPrompt("");
                     setModelId("");
+                    setSelectedFramework("strands");
                     setSelectedProvider("bedrock");
                     setProviderApiKey("");
                     setProviderBaseUrl("");

@@ -100,6 +100,7 @@ export interface AgentDeployRequest {
   output_expectations: string;
   model_id: string;
   allowed_model_ids?: string[];
+  framework?: string;
   provider?: string;
   base_url?: string;
   api_key?: string;
