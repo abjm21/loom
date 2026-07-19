@@ -35,12 +35,19 @@ class TestBuildAgentArtifact(unittest.TestCase):
     @patch.dict(os.environ, {"LOOM_ARTIFACT_BUCKET": "my-bucket"})
     def test_build_agent_artifact_missing_source_dir(self, mock_subprocess, mock_shutil) -> None:
         """Test that missing agent source directory raises FileNotFoundError."""
-        with patch("app.services.deployment.AGENT_SOURCE_DIR") as mock_dir:
-            mock_src = MagicMock()
-            mock_src.is_dir.return_value = False
-            mock_dir.__truediv__ = MagicMock(return_value=mock_src)
+        mock_dir = MagicMock()
+        mock_src = MagicMock()
+        mock_src.is_dir.return_value = False
+        mock_dir.__truediv__ = MagicMock(return_value=mock_src)
+        with patch.dict("app.services.deployment.AGENT_SOURCE_DIRS", {"strands": mock_dir}):
             with self.assertRaises(FileNotFoundError):
                 build_agent_artifact("us-east-1")
+
+    def test_build_agent_artifact_unknown_framework(self) -> None:
+        """Test that an unrecognized framework raises ValueError."""
+        with patch.dict(os.environ, {"LOOM_ARTIFACT_BUCKET": "my-bucket"}):
+            with self.assertRaises(ValueError):
+                build_agent_artifact("us-east-1", framework="unknown")
 
 
 class TestCreateRuntime(unittest.TestCase):
@@ -226,7 +233,7 @@ class TestCreateRuntimeVpc(unittest.TestCase):
 
     @patch("boto3.client")
     def test_create_runtime_public_mode_no_vpc_fields(self, mock_boto_client: MagicMock) -> None:
-        """PUBLIC mode should not include vpcSubnetIds or vpcSecurityGroupIds."""
+        """PUBLIC mode should not include a networkModeConfig block."""
         mock_client = MagicMock()
         mock_boto_client.return_value = mock_client
         mock_client.create_agent_runtime.return_value = {"agentRuntimeId": "rt-pub"}
@@ -245,12 +252,16 @@ class TestCreateRuntimeVpc(unittest.TestCase):
         call_kwargs = mock_client.create_agent_runtime.call_args[1]
         net = call_kwargs["networkConfiguration"]
         self.assertEqual(net["networkMode"], "PUBLIC")
-        self.assertNotIn("vpcSubnetIds", net)
-        self.assertNotIn("vpcSecurityGroupIds", net)
+        self.assertNotIn("networkModeConfig", net)
 
     @patch("boto3.client")
     def test_create_runtime_vpc_mode_passes_subnet_and_sg(self, mock_boto_client: MagicMock) -> None:
-        """VPC mode should include vpcSubnetIds and vpcSecurityGroupIds in networkConfiguration."""
+        """VPC mode should nest subnets/securityGroups under networkModeConfig.
+
+        Key names and nesting verified against AWS's CreateAgentRuntime API
+        (NetworkConfiguration.NetworkModeConfig.{Subnets,SecurityGroups}):
+        https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html
+        """
         mock_client = MagicMock()
         mock_boto_client.return_value = mock_client
         mock_client.create_agent_runtime.return_value = {"agentRuntimeId": "rt-vpc"}
@@ -271,12 +282,12 @@ class TestCreateRuntimeVpc(unittest.TestCase):
         call_kwargs = mock_client.create_agent_runtime.call_args[1]
         net = call_kwargs["networkConfiguration"]
         self.assertEqual(net["networkMode"], "VPC")
-        self.assertEqual(net["vpcSubnetIds"], ["subnet-aaa", "subnet-bbb"])
-        self.assertEqual(net["vpcSecurityGroupIds"], ["sg-ccc"])
+        self.assertEqual(net["networkModeConfig"]["subnets"], ["subnet-aaa", "subnet-bbb"])
+        self.assertEqual(net["networkModeConfig"]["securityGroups"], ["sg-ccc"])
 
     @patch("boto3.client")
     def test_create_runtime_vpc_mode_no_subnets(self, mock_boto_client: MagicMock) -> None:
-        """VPC mode without subnet/SG args should set networkMode without subnet fields."""
+        """VPC mode without subnet/SG args should set networkMode without networkModeConfig."""
         mock_client = MagicMock()
         mock_boto_client.return_value = mock_client
         mock_client.create_agent_runtime.return_value = {"agentRuntimeId": "rt-vpc2"}
@@ -295,8 +306,7 @@ class TestCreateRuntimeVpc(unittest.TestCase):
         call_kwargs = mock_client.create_agent_runtime.call_args[1]
         net = call_kwargs["networkConfiguration"]
         self.assertEqual(net["networkMode"], "VPC")
-        self.assertNotIn("vpcSubnetIds", net)
-        self.assertNotIn("vpcSecurityGroupIds", net)
+        self.assertNotIn("networkModeConfig", net)
 
 
 class TestUpdateRuntimeVpc(unittest.TestCase):
@@ -320,8 +330,8 @@ class TestUpdateRuntimeVpc(unittest.TestCase):
         call_kwargs = mock_client.update_agent_runtime.call_args[1]
         net = call_kwargs["networkConfiguration"]
         self.assertEqual(net["networkMode"], "VPC")
-        self.assertEqual(net["vpcSubnetIds"], ["subnet-111", "subnet-222"])
-        self.assertEqual(net["vpcSecurityGroupIds"], ["sg-333"])
+        self.assertEqual(net["networkModeConfig"]["subnets"], ["subnet-111", "subnet-222"])
+        self.assertEqual(net["networkModeConfig"]["securityGroups"], ["sg-333"])
 
     @patch("boto3.client")
     def test_update_runtime_public_mode_no_vpc_fields(self, mock_boto_client: MagicMock) -> None:
@@ -339,8 +349,7 @@ class TestUpdateRuntimeVpc(unittest.TestCase):
         call_kwargs = mock_client.update_agent_runtime.call_args[1]
         net = call_kwargs["networkConfiguration"]
         self.assertEqual(net["networkMode"], "PUBLIC")
-        self.assertNotIn("vpcSubnetIds", net)
-        self.assertNotIn("vpcSecurityGroupIds", net)
+        self.assertNotIn("networkModeConfig", net)
 
     @patch("boto3.client")
     def test_update_runtime_no_network_mode_omits_network_config(self, mock_boto_client: MagicMock) -> None:

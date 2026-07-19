@@ -504,13 +504,19 @@ class TestRegistryService(unittest.TestCase):
         server_info = json.loads(mcp["server"]["inlineContent"])
         self.assertEqual(server_info["name"], "aws.agentcore/test-server")
         self.assertEqual(server_info["description"], "A test server")
-        self.assertEqual(server_info["protocolVersion"], "2025-12-11")
+        # The MCP server.json schema (static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json)
+        # has no protocolVersion property — schema version is carried in $schema instead.
+        self.assertEqual(server_info["$schema"], "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json")
         self.assertEqual(server_info["version"], "1.0.0")
         self.assertIn("capabilities", server_info)
         self.assertEqual(server_info["serverInfo"]["name"], "aws.agentcore/test-server")
         self.assertEqual(server_info["serverInfo"]["version"], "1.0.0")
         self.assertEqual(server_info["instructions"], "A test server")
-        self.assertEqual(server_info["packages"][0]["identifier"], "aws.agentcore/test-server")
+        # This is a remote MCP server (accessed via endpoint_url), so it's
+        # described via the schema's "remotes" property, not "packages"
+        # (which is for locally-installable server packages).
+        self.assertEqual(server_info["remotes"][0]["type"], "sse")
+        self.assertEqual(server_info["remotes"][0]["url"], "http://localhost:3000/mcp")
         self.assertNotIn("protocolVersion", mcp["tools"])
         tools_wrapper = json.loads(mcp["tools"]["inlineContent"])
         self.assertIn("tools", tools_wrapper)
@@ -552,7 +558,7 @@ class TestRegistryService(unittest.TestCase):
         server_info = json.loads(descriptors["mcp"]["server"]["inlineContent"])
         self.assertEqual(server_info["name"], "remote.mcp/exa-search")
         self.assertEqual(server_info["serverInfo"]["name"], "remote.mcp/exa-search")
-        self.assertEqual(server_info["packages"][0]["identifier"], "remote.mcp/exa-search")
+        self.assertEqual(server_info["remotes"][0]["url"], "http://localhost:3000/mcp")
 
     def test_build_agent_descriptors(self):
         from app.services.registry import RegistryClient

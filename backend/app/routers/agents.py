@@ -106,6 +106,8 @@ def _load_providers() -> list[dict[str, Any]]:
 SUPPORTED_PROVIDERS: list[dict[str, Any]] = _load_providers()
 SUPPORTED_PROVIDER_IDS: set[str] = {p["id"] for p in SUPPORTED_PROVIDERS}
 
+SUPPORTED_FRAMEWORK_IDS: set[str] = {"strands", "adk"}
+
 
 # ---------------------------------------------------------------------------
 # Pydantic models
@@ -159,6 +161,7 @@ class AgentCreateRequest(BaseModel):
     output_expectations: str = Field(default="", description="Output format/style")
     model_id: str | None = Field(None, description="Model ID (required for deploy/harness)")
     allowed_model_ids: list[str] | None = Field(None, description="Subset of models the user may select at invoke time")
+    framework: str = Field(default="strands", description="Agent framework: 'strands' or 'adk'. Only applies to source='deploy'.")
     provider: str = Field(default="bedrock", description="LLM provider: 'bedrock' or 'litellm'. Non-bedrock providers are only supported for source='deploy'.")
     base_url: str | None = Field(None, description="Custom/private endpoint base URL (used by 'litellm' and OpenAI-compatible endpoints)")
     api_key: str | None = Field(None, description="Provider API key, write-only — stored in Secrets Manager and never returned")
@@ -204,6 +207,7 @@ class AgentResponse(BaseModel):
     log_group: str | None
     available_qualifiers: list[str]
     source: str | None = None
+    framework: str = "strands"
     deployment_status: str | None = None
     execution_role_arn: str | None = None
     config_hash: str | None = None
@@ -810,6 +814,12 @@ def _deploy_agent(request: AgentCreateRequest, db: Session, background_tasks: Ba
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported provider '{provider}'. Must be one of: {sorted(SUPPORTED_PROVIDER_IDS)}"
         )
+    framework = (request.framework or "strands").lower()
+    if framework not in SUPPORTED_FRAMEWORK_IDS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported framework '{framework}'. Must be one of: {sorted(SUPPORTED_FRAMEWORK_IDS)}"
+        )
     if provider == "litellm":
         from app.services.litellm import get_agent_base_url
         if not get_agent_base_url(db) and not os.getenv("LOOM_LITELLM_PROXY_BASE_URL"):
@@ -967,6 +977,7 @@ def _deploy_agent(request: AgentCreateRequest, db: Session, background_tasks: Ba
         region=region,
         account_id=account_id,
         source="deploy",
+        framework=framework,
         deployment_status="initializing",
         protocol=request.protocol,
         network_mode=request.network_mode,
@@ -1295,7 +1306,7 @@ def _deploy_agent_background(
             ci_future = ci_executor.submit(_create_ci_resource)
 
         try:
-            artifact_bucket, artifact_key = build_agent_artifact(region)
+            artifact_bucket, artifact_key = build_agent_artifact(region, framework=agent.framework or "strands")
         except Exception as e:
             agent.deployment_status = "failed"
             agent.status = "FAILED"
@@ -1738,7 +1749,7 @@ def _update_deploy_agent_background(
         db.commit()
 
         try:
-            artifact_bucket, artifact_key = build_agent_artifact(region)
+            artifact_bucket, artifact_key = build_agent_artifact(region, framework=agent.framework or "strands")
         except Exception as e:
             agent.deployment_status = "failed"
             agent.status = "FAILED"

@@ -33,6 +33,7 @@ class Agent(Base):
     available_qualifiers = Column(Text, nullable=True)  # JSON array as text
     raw_metadata = Column(Text, nullable=True)  # Full JSON from AgentCore API
     source = Column(String, nullable=True)  # 'register' or 'deploy'
+    framework = Column(String, nullable=False, default="strands", server_default="strands")  # 'strands' or 'adk'
     deployment_status = Column(String, nullable=True)  # 'deploying', 'deployed', 'failed', 'removing'
     execution_role_arn = Column(String, nullable=True)
     config_hash = Column(String, nullable=True)
@@ -168,6 +169,7 @@ class Agent(Base):
             "log_group": self.log_group,
             "available_qualifiers": self.get_available_qualifiers(),
             "source": self.source,
+            "framework": self.framework,
             "deployment_status": self.deployment_status,
             "execution_role_arn": self.execution_role_arn,
             "config_hash": self.config_hash,
