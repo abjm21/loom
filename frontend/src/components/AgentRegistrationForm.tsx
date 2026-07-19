@@ -1009,7 +1009,7 @@ export function AgentRegistrationForm({ mode, onRegister, onDeploy, onDeployHarn
                 </div>
                 {selectedFramework === "adk" && (
                   <p className="text-[10px] text-muted-foreground">
-                    A2A agents, Code Interpreter, and Managed Agent deployment are not yet available for ADK agents.
+                    Code Interpreter and Managed Agent deployment are not yet available for ADK agents.
                   </p>
                 )}
               </section>

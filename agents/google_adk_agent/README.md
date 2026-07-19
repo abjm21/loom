@@ -22,6 +22,11 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
 - Model routing via LiteLLM for all providers (`src/agent.py`)
 - MCP tools via ADK's native `McpToolset`, `streamable_http` transport,
   `api_key` auth only (`src/integrations/mcp_client.py`)
+- A2A remote-agent integration, built directly on `a2a-sdk` (ADK itself
+  has no client-side "call a remote A2A agent as a tool" primitive —
+  see the note below). Supports OAuth2 auth via the same `_OAuth2Auth`
+  handler MCP uses, and AgentCore Runtime URL override for calling
+  other Loom-hosted A2A agents (`src/integrations/a2a_client.py`)
 - AgentCore Memory load/save around each turn, via ADK's
   `before_agent_callback`/`after_agent_callback` (`src/integrations/memory.py`)
 - Human-in-the-loop approval, via ADK's native tool-confirmation mechanism
@@ -32,15 +37,17 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
 
 ## What's explicitly NOT implemented yet
 
-- **A2A remote-agent integration** — verified against `google-adk==2.5.0`:
-  the `google.adk.a2a` package only provides the *server* side (exposing an
-  ADK agent as an A2A endpoint), not a client-side "call a remote A2A agent
-  as a tool" primitive like Strands' `A2AAgent`. See
-  `src/integrations/a2a_client.py`'s docstring.
-- **OAuth2 / OBO token exchange for MCP servers** — only `api_key` auth is
-  wired up. `McpToolset` supports `auth_scheme`/`auth_credential` for this;
-  mapping Loom's `credential_provider_name`/workload-identity flow onto it
-  needs its own design pass.
+- **A2A streaming responses** — every call blocks until the remote agent's
+  final response (`ClientConfig(streaming=False)`); the Strands equivalent
+  supports SSE streaming from the remote agent. The Salesforce Agentforce
+  card-path special-casing also isn't ported.
+- **OAuth2 / OBO auth for MCP servers** — `_OAuth2Auth` exists in
+  `src/integrations/mcp_client.py` (shared with `a2a_client.py`, where it
+  *is* wired up), but isn't connected to `McpToolset`'s `header_provider`
+  for MCP servers themselves — that needs its own adapter, not assumed to
+  work automatically. `McpToolset` also supports `auth_scheme`/
+  `auth_credential` natively, which may be a cleaner path than reusing
+  `_OAuth2Auth` — worth a design pass rather than a mechanical port.
 - **WebSocket bidirectional MCP elicitation** — no ADK equivalent flow was
   verified for this pass.
 - **Dynamic, per-invocation MCP server pooling** (the `dynamic_mcp_servers`
