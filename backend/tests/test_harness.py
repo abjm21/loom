@@ -672,7 +672,10 @@ class TestDeployHarnessLitellmProvider(unittest.TestCase):
 
         mock_vend.assert_called_once()
         mock_create_cp.assert_called_once()
-        self.assertEqual(mock_create_cp.call_args[1]["name"], "loom-litellm_harness-litellm-key")
+        # Agent name "litellm_harness" is sanitized to hyphens — AWS's
+        # apiKeyArn regex only allows [a-zA-Z0-9-.] in the provider-name
+        # segment (see the sanitized_name comment in agents.py).
+        self.assertEqual(mock_create_cp.call_args[1]["name"], "loom-litellm-harness-litellm-key")
         self.assertEqual(mock_create_cp.call_args[1]["api_key"], "sk-virtual-key")
 
         create_kwargs = mock_create_harness.call_args[1]
@@ -691,7 +694,7 @@ class TestDeployHarnessLitellmProvider(unittest.TestCase):
         config_data = json.loads(config.value)
         self.assertEqual(config_data["provider"], "litellm")
         self.assertEqual(config_data["base_url"], "https://my-proxy.example.com")
-        self.assertEqual(config_data["litellm_api_key_credential_provider_name"], "loom-litellm_harness-litellm-key")
+        self.assertEqual(config_data["litellm_api_key_credential_provider_name"], "loom-litellm-harness-litellm-key")
 
     @patch("app.services.litellm.get_agent_base_url", return_value="")
     def test_deploy_harness_litellm_requires_configured_connection(self, mock_agent_base_url):

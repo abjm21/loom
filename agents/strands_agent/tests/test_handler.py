@@ -108,7 +108,7 @@ class TestGetAgent(unittest.TestCase):
         mock_config = MagicMock()
         mock_load_config.return_value = mock_config
         mock_agent = MagicMock()
-        mock_build_agent.return_value = mock_agent
+        mock_build_agent.return_value = (mock_agent, MagicMock(), None)
 
         result = _get_agent()
 

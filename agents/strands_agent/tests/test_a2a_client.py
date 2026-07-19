@@ -59,7 +59,7 @@ class TestCreateA2AClients(unittest.TestCase):
                 auth=AuthConfig(
                     type="oauth2",
                     well_known_endpoint="https://auth.example.com/.well-known/openid-configuration",
-                    credentials_secret_arn="arn:aws:secretsmanager:us-east-1:000000000000:secret:test-secret",  # nosec B106
+                    credential_provider_name="test-a2a-oauth-provider",
                 ),
             )
         ]
@@ -67,7 +67,7 @@ class TestCreateA2AClients(unittest.TestCase):
             clients = create_a2a_clients(agents)
             # Verify auth info was logged
             info_calls = [str(c) for c in mock_logger.info.call_args_list]
-            auth_logged = any("oauth2" in c for c in info_calls)
+            auth_logged = any("OAuth2" in c for c in info_calls)
             self.assertTrue(auth_logged)
         self.assertEqual(len(clients), 1)
 

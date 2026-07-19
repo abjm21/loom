@@ -12,6 +12,8 @@ from src.config import (
 )
 from src.agent import build_agent, _build_model
 from src.telemetry import TelemetryHook
+from src.integrations.approval import ApprovalHook
+from src.integrations.mcp_client import TokenInfoHook
 
 
 class TestBuildAgent(unittest.TestCase):
@@ -50,13 +52,15 @@ class TestBuildAgent(unittest.TestCase):
         call_kwargs = mock_agent_cls.call_args[1]
         self.assertEqual(call_kwargs["system_prompt"], "Test prompt")
         self.assertEqual(call_kwargs["tools"], [])
-        # TelemetryHook is always added
-        self.assertEqual(len(call_kwargs["hooks"]), 1)
-        self.assertIsInstance(call_kwargs["hooks"][0], TelemetryHook)
+        # ApprovalHook, TokenInfoHook, and TelemetryHook are always added
+        self.assertEqual(len(call_kwargs["hooks"]), 3)
+        self.assertTrue(any(isinstance(h, ApprovalHook) for h in call_kwargs["hooks"]))
+        self.assertTrue(any(isinstance(h, TokenInfoHook) for h in call_kwargs["hooks"]))
+        self.assertTrue(any(isinstance(h, TelemetryHook) for h in call_kwargs["hooks"]))
 
     @patch("src.agent.Agent")
     @patch("src.agent.BedrockModel")
-    @patch("src.agent.create_mcp_clients")
+    @patch("src.agent.build_mcp_clients")
     def test_agent_with_mcp_tools(
         self,
         mock_mcp: MagicMock,
@@ -121,9 +125,11 @@ class TestBuildAgent(unittest.TestCase):
         build_agent(config)
 
         call_kwargs = mock_agent_cls.call_args[1]
-        # Only TelemetryHook, no MemoryHook
-        self.assertEqual(len(call_kwargs["hooks"]), 1)
-        self.assertIsInstance(call_kwargs["hooks"][0], TelemetryHook)
+        # ApprovalHook, TokenInfoHook, TelemetryHook always added — no MemoryHook
+        self.assertEqual(len(call_kwargs["hooks"]), 3)
+        self.assertTrue(any(isinstance(h, TelemetryHook) for h in call_kwargs["hooks"]))
+        from src.integrations.memory import MemoryHook
+        self.assertFalse(any(isinstance(h, MemoryHook) for h in call_kwargs["hooks"]))
 
     @patch("src.agent.Agent")
     @patch("src.agent.BedrockModel")
