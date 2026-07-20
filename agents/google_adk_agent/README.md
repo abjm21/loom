@@ -63,3 +63,26 @@ Each gap above raises a clear `NotImplementedError` (or is silently
 inert, e.g. code interpreter config isn't parsed at all) rather than
 silently degrading — see the relevant module's docstring for the exact
 boundary.
+
+## What's next
+
+Roughly in priority order:
+
+1. **Code Interpreter** — the remaining integration Strands has that ADK
+   doesn't yet, and the last thing blocking full feature parity between
+   the two frameworks in Loom's agent builder. Needs its own design pass
+   against `google.adk.code_executors.BaseCodeExecutor` rather than a
+   mechanical port of `AgentCoreCodeInterpreter`.
+2. **WebSocket bidirectional MCP elicitation** — no ADK-side event flow
+   has been verified yet; needs a design spike before implementation,
+   same as Code Interpreter.
+3. **Surfacing partial/incremental A2A text to the caller's own stream** —
+   lower priority since accumulated (non-token-by-token) A2A responses
+   already work end-to-end; would need an ADK extension point for a tool
+   to emit intermediate output mid-call, which doesn't obviously exist
+   today.
+4. **Salesforce Agentforce card-path/URL special-casing** — deferred
+   until an actual agent requires it; no known consumer yet.
+
+None of these are in progress. `agents/strands_agent/README.md` is the
+reference for what a full port of each would need to match.
