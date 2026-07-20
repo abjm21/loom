@@ -19,12 +19,28 @@ JSON-RPC/SSE parsing:
   (e.g. ``http://localhost:8081``); the configured endpoint is used
   instead — this matters when a Loom A2A agent calls another
   Loom-hosted agent, the primary use case for this integration
+- Streaming responses (SSE): ``ClientConfig(streaming=True)`` — the SDK
+  auto-negotiates per agent (``BaseClient.send_message`` falls back to
+  a single-event non-streaming exchange itself when
+  ``agent_card.capabilities.streaming`` is false), so this is safe to
+  set unconditionally rather than mirroring Strands' hand-rolled
+  streaming-then-fallback-to-send probe. A streaming exchange emits the
+  response across multiple ``StreamResponse`` events per the A2A
+  protocol (``TaskStatusUpdateEvent``, ``TaskArtifactUpdateEvent`` with
+  an ``append`` flag for incremental content) rather than one final
+  event, so ``_collect_response_text`` accumulates across the whole
+  stream instead of assuming the last event is complete.
 
 **Not ported in this pass** (see strands_agent's version for what a
 full port would need to match):
-- Streaming responses (SSE) from the remote agent — every call blocks
-  until the remote agent's final response (``streaming=False``)
 - The Salesforce Agentforce card-path/URL special-casing
+- Surfacing partial/incremental text to the *caller's* stream — ADK
+  tools return one final value to the orchestrating LLM (there's no
+  ADK primitive for a tool call itself to stream token-by-token into
+  the outer conversation), so streaming here reduces latency-to-full-
+  response and lets us talk to streaming-only agents, but the visible
+  behavior to the orchestrating agent is still "call the tool, get a
+  string back".
 """
 
 import logging
@@ -62,13 +78,73 @@ def _build_httpx_client(config: A2AAgentConfig) -> httpx.AsyncClient:
     return httpx.AsyncClient(auth=auth, timeout=_DEFAULT_TIMEOUT)
 
 
-def _extract_text(result) -> str:
-    """Extract response text from a StreamResponse's message or task field."""
-    if result.message and result.message.parts:
-        return "".join(p.text for p in result.message.parts if p.text)
-    if result.task and result.task.status and result.task.status.message:
-        return "".join(p.text for p in result.task.status.message.parts if p.text)
-    return str(result)
+def _parts_text(parts) -> str:
+    """Concatenate the text of a list of Part objects."""
+    return "".join(p.text for p in parts if p.text)
+
+
+def _status_message_text(status) -> str:
+    """Extract text from a TaskStatus's optional message field.
+
+    Protobuf gotcha: accessing an unset singular message-type field
+    auto-vivifies an empty (but truthy!) default instance, so presence
+    must be checked with ``HasField``, never plain truthiness.
+    """
+    if status.HasField("message"):
+        return _parts_text(status.message.parts)
+    return ""
+
+
+async def _collect_response_text(client, request: SendMessageRequest) -> str:
+    """Consume a ``send_message`` stream and return the final response text.
+
+    With streaming enabled the response may arrive across several events
+    rather than one final Task/Message — accumulate per the A2A protocol's
+    event shapes instead of assuming the last event carries everything:
+    - ``message``: a direct message reply (streaming or not) — always wins
+    - ``task``: a fully-formed task (e.g. the single event in a
+      non-streaming exchange) — text comes from its artifacts, or its
+      status message if there are none
+    - ``status_update``: state transitions; only useful here if a message
+      is attached (some agents put the final answer on the terminal
+      status rather than in an artifact)
+    - ``artifact_update``: incremental content, keyed by artifact_id;
+      ``append=True`` means concatenate onto what's accumulated so far
+      for that artifact, matching the protocol's chunking semantics
+
+    ``StreamResponse.payload`` is a protobuf oneof — dispatch with
+    ``WhichOneof`` rather than field truthiness, since an unset oneof
+    member still auto-vivifies a truthy default instance in Python.
+    """
+    message_text = ""
+    status_message_text = ""
+    artifact_texts: dict[str, str] = {}
+
+    async for response in client.send_message(request):
+        payload = response.WhichOneof("payload")
+        if payload == "message":
+            message_text = _parts_text(response.message.parts)
+        elif payload == "task":
+            status_message_text = _status_message_text(response.task.status) or status_message_text
+            for artifact in response.task.artifacts:
+                artifact_texts[artifact.artifact_id] = _parts_text(artifact.parts)
+        elif payload == "status_update":
+            status_message_text = _status_message_text(response.status_update.status) or status_message_text
+        elif payload == "artifact_update":
+            update = response.artifact_update
+            text = _parts_text(update.artifact.parts)
+            if update.append:
+                artifact_texts[update.artifact.artifact_id] = (
+                    artifact_texts.get(update.artifact.artifact_id, "") + text
+                )
+            else:
+                artifact_texts[update.artifact.artifact_id] = text
+
+    if message_text:
+        return message_text
+    if artifact_texts:
+        return "".join(artifact_texts.values())
+    return status_message_text
 
 
 def _build_a2a_tool(config: A2AAgentConfig):
@@ -76,7 +152,11 @@ def _build_a2a_tool(config: A2AAgentConfig):
     http_client = _build_httpx_client(config)
     base_url = config.endpoint_url.rstrip("/")
     agent_name = config.name
-    client_config = ClientConfig(httpx_client=http_client, streaming=False)
+    # streaming=True is safe unconditionally — BaseClient.send_message
+    # itself checks agent_card.capabilities.streaming and falls back to
+    # a single-event, non-streaming exchange for agents that don't
+    # advertise streaming support.
+    client_config = ClientConfig(httpx_client=http_client, streaming=True)
 
     async def call_agent(message: str) -> str:
         """Send a message to the remote agent and return its text response."""
@@ -109,9 +189,7 @@ def _build_a2a_tool(config: A2AAgentConfig):
                     parts=[Part(text=message)],
                 ),
             )
-            result_text = ""
-            async for response in client.send_message(request):
-                result_text = _extract_text(response)
+            result_text = await _collect_response_text(client, request)
             logger.info("A2A agent '%s' returned successfully", agent_name)
             return result_text
         except Exception as e:

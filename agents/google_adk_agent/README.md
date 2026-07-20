@@ -25,8 +25,12 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
 - A2A remote-agent integration, built directly on `a2a-sdk` (ADK itself
   has no client-side "call a remote A2A agent as a tool" primitive —
   see the note below). Supports OAuth2 auth via the same `_OAuth2Auth`
-  handler MCP uses, and AgentCore Runtime URL override for calling
-  other Loom-hosted A2A agents (`src/integrations/a2a_client.py`)
+  handler MCP uses, AgentCore Runtime URL override for calling other
+  Loom-hosted A2A agents, and streaming responses (`ClientConfig
+  (streaming=True)`, auto-negotiated per agent by the SDK) — accumulated
+  across the protocol's `TaskStatusUpdateEvent`/`TaskArtifactUpdateEvent`
+  events rather than assumed to arrive as one final event
+  (`src/integrations/a2a_client.py`)
 - AgentCore Memory load/save around each turn, via ADK's
   `before_agent_callback`/`after_agent_callback` (`src/integrations/memory.py`)
 - Human-in-the-loop approval, via ADK's native tool-confirmation mechanism
@@ -37,10 +41,12 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
 
 ## What's explicitly NOT implemented yet
 
-- **A2A streaming responses** — every call blocks until the remote agent's
-  final response (`ClientConfig(streaming=False)`); the Strands equivalent
-  supports SSE streaming from the remote agent. The Salesforce Agentforce
-  card-path special-casing also isn't ported.
+- **The Salesforce Agentforce card-path/URL special-casing** Strands'
+  A2A client has — not needed unless an agent requires it.
+- **Surfacing partial/incremental A2A text to the caller's own stream** —
+  ADK tools return one final value to the orchestrating LLM; streaming
+  reduces latency-to-full-response and lets us talk to streaming-only
+  agents, but token-by-token output doesn't reach the outer conversation.
 - **WebSocket bidirectional MCP elicitation** — no ADK equivalent flow was
   verified for this pass.
 - **Dynamic, per-invocation MCP server pooling** (the `dynamic_mcp_servers`

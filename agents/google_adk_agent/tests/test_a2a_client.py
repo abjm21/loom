@@ -4,33 +4,140 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from a2a.types import AgentCard, AgentInterface, Message, Part, Role, StreamResponse, Task, TaskStatus
+from a2a.types import (
+    AgentCard, AgentInterface, Artifact, Message, Part, Role, StreamResponse,
+    Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent,
+)
 
 from src.config import A2AAgentConfig, AuthConfig
 from src.integrations.a2a_client import (
     _build_httpx_client,
-    _extract_text,
+    _collect_response_text,
+    _parts_text,
+    _status_message_text,
     create_a2a_clients,
 )
 
 
-class TestExtractText(unittest.TestCase):
-    def test_extracts_from_message(self) -> None:
-        resp = StreamResponse(message=Message(message_id="1", role=Role.ROLE_AGENT, parts=[Part(text="hi")]))
-        self.assertEqual(_extract_text(resp), "hi")
+class _FakeClient:
+    """Minimal stand-in for the SDK Client — yields a fixed event sequence."""
 
-    def test_extracts_from_task_status_message(self) -> None:
-        resp = StreamResponse(task=Task(
-            id="t1", context_id="c1",
-            status=TaskStatus(message=Message(message_id="2", role=Role.ROLE_AGENT, parts=[Part(text="from task")])),
-        ))
-        self.assertEqual(_extract_text(resp), "from task")
+    def __init__(self, events: list[StreamResponse]) -> None:
+        self._events = events
 
+    async def send_message(self, request):
+        for event in self._events:
+            yield event
+
+
+class TestPartsText(unittest.TestCase):
     def test_concatenates_multiple_parts(self) -> None:
-        resp = StreamResponse(message=Message(
-            message_id="1", role=Role.ROLE_AGENT, parts=[Part(text="a"), Part(text="b")],
-        ))
-        self.assertEqual(_extract_text(resp), "ab")
+        self.assertEqual(_parts_text([Part(text="a"), Part(text="b")]), "ab")
+
+    def test_empty_parts(self) -> None:
+        self.assertEqual(_parts_text([]), "")
+
+
+class TestStatusMessageText(unittest.TestCase):
+    def test_no_message_set_returns_empty(self) -> None:
+        status = TaskStatus(state=TaskState.TASK_STATE_WORKING)
+        self.assertEqual(_status_message_text(status), "")
+
+    def test_message_set_returns_text(self) -> None:
+        status = TaskStatus(
+            state=TaskState.TASK_STATE_COMPLETED,
+            message=Message(message_id="m1", role=Role.ROLE_AGENT, parts=[Part(text="done")]),
+        )
+        self.assertEqual(_status_message_text(status), "done")
+
+
+class TestCollectResponseText(unittest.TestCase):
+    """Covers the StreamResponse oneof dispatch, including the specific bug this
+    guards against: an unset protobuf oneof field still auto-vivifies a truthy
+    default instance, so dispatch must use WhichOneof, never field truthiness —
+    a naive `if response.task:`-style check matches on every event regardless
+    of which field is actually set, silently dropping the real content.
+    """
+
+    def _run(self, coro):
+        return asyncio.run(coro)
+
+    def test_single_message_response(self) -> None:
+        events = [StreamResponse(message=Message(message_id="1", role=Role.ROLE_AGENT, parts=[Part(text="hi")]))]
+        result = self._run(_collect_response_text(_FakeClient(events), None))
+        self.assertEqual(result, "hi")
+
+    def test_single_non_streaming_task_with_status_message(self) -> None:
+        events = [StreamResponse(task=Task(
+            id="t1", context_id="c1",
+            status=TaskStatus(
+                state=TaskState.TASK_STATE_COMPLETED,
+                message=Message(message_id="2", role=Role.ROLE_AGENT, parts=[Part(text="from task")]),
+            ),
+        ))]
+        result = self._run(_collect_response_text(_FakeClient(events), None))
+        self.assertEqual(result, "from task")
+
+    def test_single_task_with_artifacts_no_status_message(self) -> None:
+        events = [StreamResponse(task=Task(
+            id="t1", context_id="c1", status=TaskStatus(state=TaskState.TASK_STATE_COMPLETED),
+            artifacts=[Artifact(artifact_id="a1", parts=[Part(text="artifact text")])],
+        ))]
+        result = self._run(_collect_response_text(_FakeClient(events), None))
+        self.assertEqual(result, "artifact text")
+
+    def test_streaming_task_then_status_updates_then_artifact_chunks(self) -> None:
+        # A realistic streaming sequence: submitted -> working -> two
+        # artifact chunks (first replaces, second appends) -> completed
+        # with no message. Regression case for the WhichOneof fix — this
+        # returned "" before the fix because every branch matched on the
+        # first (wrong) field every time.
+        events = [
+            StreamResponse(task=Task(id="t1", context_id="c1", status=TaskStatus(state=TaskState.TASK_STATE_SUBMITTED))),
+            StreamResponse(status_update=TaskStatusUpdateEvent(
+                task_id="t1", context_id="c1", status=TaskStatus(state=TaskState.TASK_STATE_WORKING),
+            )),
+            StreamResponse(artifact_update=TaskArtifactUpdateEvent(
+                task_id="t1", context_id="c1",
+                artifact=Artifact(artifact_id="a1", parts=[Part(text="Hello ")]), append=False,
+            )),
+            StreamResponse(artifact_update=TaskArtifactUpdateEvent(
+                task_id="t1", context_id="c1",
+                artifact=Artifact(artifact_id="a1", parts=[Part(text="world")]), append=True,
+            )),
+            StreamResponse(status_update=TaskStatusUpdateEvent(
+                task_id="t1", context_id="c1", status=TaskStatus(state=TaskState.TASK_STATE_COMPLETED),
+            )),
+        ]
+        result = self._run(_collect_response_text(_FakeClient(events), None))
+        self.assertEqual(result, "Hello world")
+
+    def test_multiple_independent_artifacts_concatenated(self) -> None:
+        events = [
+            StreamResponse(artifact_update=TaskArtifactUpdateEvent(
+                task_id="t1", context_id="c1",
+                artifact=Artifact(artifact_id="a1", parts=[Part(text="First. ")]), append=False,
+            )),
+            StreamResponse(artifact_update=TaskArtifactUpdateEvent(
+                task_id="t1", context_id="c1",
+                artifact=Artifact(artifact_id="a2", parts=[Part(text="Second.")]), append=False,
+            )),
+        ]
+        result = self._run(_collect_response_text(_FakeClient(events), None))
+        self.assertEqual(result, "First. Second.")
+
+    def test_direct_message_wins_over_earlier_task_artifacts(self) -> None:
+        # If the agent ultimately sends a direct Message, that's the
+        # authoritative final answer regardless of what came before.
+        events = [
+            StreamResponse(artifact_update=TaskArtifactUpdateEvent(
+                task_id="t1", context_id="c1",
+                artifact=Artifact(artifact_id="a1", parts=[Part(text="partial")]), append=False,
+            )),
+            StreamResponse(message=Message(message_id="1", role=Role.ROLE_AGENT, parts=[Part(text="final answer")])),
+        ]
+        result = self._run(_collect_response_text(_FakeClient(events), None))
+        self.assertEqual(result, "final answer")
 
 
 class TestBuildHttpxClient(unittest.TestCase):
