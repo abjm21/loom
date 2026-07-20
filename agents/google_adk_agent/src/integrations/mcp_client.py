@@ -6,10 +6,13 @@ transport/session/tool-registration plumbing Strands' 522-line version had
 to hand-roll. This first pass covers:
 
 - ``streamable_http`` transport (the only transport Loom's UI exposes today)
-- ``api_key`` auth, via ``McpToolset``'s ``header_provider``
-- ``oauth2`` auth, via ``_OAuth2Auth`` (also reused by
+- ``api_key`` and ``oauth2`` auth, both via ``McpToolset``'s
+  ``header_provider`` — oauth2 through ``_OAuth2Auth`` (also reused by
   ``a2a_client.py`` — this class is framework-agnostic httpx code, not
-  ADK- or Strands-specific)
+  ADK- or Strands-specific). ``McpToolset`` also has native
+  ``auth_scheme``/``auth_credential`` support for this; reusing
+  ``_OAuth2Auth`` was chosen to match Strands' credential-provider
+  model exactly rather than remap it onto ADK's own auth abstraction.
 
 Deliberately NOT ported in this pass (unlike the Strands version):
 - Surfacing acquired-token telemetry as stream events (Strands' handler
@@ -77,24 +80,33 @@ class _OAuth2Auth(httpx.Auth):
         self._workload_token = BedrockAgentCoreContext.get_workload_access_token()
 
     def auth_flow(self, request: httpx.Request):
+        request.headers.update(self.get_authorization_header())
+        yield request
+
+    def get_authorization_header(self) -> dict[str, str]:
+        """Resolve the current bearer token as a header dict, or {} if unavailable.
+
+        Shared by ``auth_flow`` (for httpx.Auth use, e.g. A2A) and MCP's
+        ``header_provider`` adapter below — both need the same
+        workload-token-lookup + exchange logic, just delivered through
+        different plumbing.
+        """
         workload_token = self._workload_token or BedrockAgentCoreContext.get_workload_access_token()
         if not workload_token:
             logger.warning(
-                "No workload access token available for '%s'; sending unauthenticated",
+                "No workload access token available for '%s'; connecting unauthenticated",
                 self._credential_provider_name,
             )
-            yield request
-            return
+            return {}
 
         token = self._fetch_resource_token(workload_token)
-        if token:
-            request.headers["Authorization"] = f"Bearer {token}"
-        else:
+        if not token:
             logger.warning(
-                "No accessToken available for credential provider '%s' (flow=%s); sending unauthenticated",
+                "No accessToken available for credential provider '%s' (flow=%s); connecting unauthenticated",
                 self._credential_provider_name, self._oauth2_flow,
             )
-        yield request
+            return {}
+        return {"Authorization": f"Bearer {token}"}
 
     def _fetch_resource_token(self, workload_token: str) -> str | None:
         cache_key = (self._credential_provider_name, self._oauth2_flow, workload_token[:32])
@@ -155,18 +167,40 @@ def has_deferred_auth_servers(servers: list[MCPServerConfig]) -> bool:
 
 
 def _header_provider_for(server: MCPServerConfig):
-    """Build a ``header_provider`` callable for api_key-authenticated servers."""
+    """Build a ``header_provider`` callable for api_key- or oauth2-authenticated servers."""
     auth = server.auth
-    if auth is None or auth.type != "api_key" or not auth.credentials_secret_arn:
+    if auth is None:
         return None
 
-    header_name = auth.api_key_header_name or "x-api-key"
+    if auth.type == "api_key" and auth.credentials_secret_arn:
+        header_name = auth.api_key_header_name or "x-api-key"
 
-    def _provider(_readonly_context) -> dict[str, str]:
-        api_key = resolve_secret(auth.credentials_secret_arn)
-        return {header_name: api_key}
+        def _api_key_provider(_readonly_context) -> dict[str, str]:
+            api_key = resolve_secret(auth.credentials_secret_arn)
+            return {header_name: api_key}
 
-    return _provider
+        return _api_key_provider
+
+    if auth.type == "oauth2" and auth.credential_provider_name:
+        scope_list = auth.scopes.split() if auth.scopes else []
+        # Instantiated once per toolset build (not per-request/per-call) —
+        # the workload token must be captured while still in the context
+        # BedrockAgentCoreContext propagates in, matching _OAuth2Auth's
+        # own eager-capture-at-construction-time design.
+        oauth2_auth = _OAuth2Auth(
+            credential_provider_name=auth.credential_provider_name,
+            scopes=scope_list,
+            delegation_mode=(auth.delegation_mode or "m2m").lower(),
+            obo_grant_type=auth.obo_grant_type or None,
+            audience=auth.audience or "",
+        )
+
+        def _oauth2_provider(_readonly_context) -> dict[str, str]:
+            return oauth2_auth.get_authorization_header()
+
+        return _oauth2_provider
+
+    return None
 
 
 def build_mcp_toolsets(servers: list[MCPServerConfig]) -> list[McpToolset]:
@@ -181,13 +215,15 @@ def build_mcp_toolsets(servers: list[MCPServerConfig]) -> list[McpToolset]:
                 server.name, server.transport,
             )
             continue
-        if server.auth and server.auth.type == "oauth2":
-            # _OAuth2Auth exists in this module (reused by a2a_client.py),
-            # but isn't wired into McpToolset's header_provider in this
-            # pass — that needs its own header_provider adapter, not
-            # assumed to work automatically.
+        if server.auth and server.auth.type == "oauth2" and not server.auth.credential_provider_name:
+            # Matches the same skip Strands applies for OAuth2 servers with
+            # no usable credentials (see handler.py's
+            # _attach_dynamic_mcp_servers: "they would connect
+            # unauthenticated and fail") — silently connecting
+            # unauthenticated when oauth2 was requested would expose data
+            # the user meant to gate, and would likely fail server-side too.
             logger.warning(
-                "MCP server '%s': OAuth2 auth not supported in this pass, skipping",
+                "MCP server '%s': OAuth2 auth requires credential_provider_name, skipping",
                 server.name,
             )
             continue

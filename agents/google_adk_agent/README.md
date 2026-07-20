@@ -21,7 +21,7 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
 - Secrets Manager resolution (`src/integrations/secrets.py`)
 - Model routing via LiteLLM for all providers (`src/agent.py`)
 - MCP tools via ADK's native `McpToolset`, `streamable_http` transport,
-  `api_key` auth only (`src/integrations/mcp_client.py`)
+  `api_key` and `oauth2` auth (`src/integrations/mcp_client.py`)
 - A2A remote-agent integration, built directly on `a2a-sdk` (ADK itself
   has no client-side "call a remote A2A agent as a tool" primitive —
   see the note below). Supports OAuth2 auth via the same `_OAuth2Auth`
@@ -41,13 +41,6 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
   final response (`ClientConfig(streaming=False)`); the Strands equivalent
   supports SSE streaming from the remote agent. The Salesforce Agentforce
   card-path special-casing also isn't ported.
-- **OAuth2 / OBO auth for MCP servers** — `_OAuth2Auth` exists in
-  `src/integrations/mcp_client.py` (shared with `a2a_client.py`, where it
-  *is* wired up), but isn't connected to `McpToolset`'s `header_provider`
-  for MCP servers themselves — that needs its own adapter, not assumed to
-  work automatically. `McpToolset` also supports `auth_scheme`/
-  `auth_credential` natively, which may be a cleaner path than reusing
-  `_OAuth2Auth` — worth a design pass rather than a mechanical port.
 - **WebSocket bidirectional MCP elicitation** — no ADK equivalent flow was
   verified for this pass.
 - **Dynamic, per-invocation MCP server pooling** (the `dynamic_mcp_servers`
