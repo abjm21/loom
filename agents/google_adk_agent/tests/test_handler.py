@@ -32,7 +32,7 @@ class TestInvokeHandler(unittest.TestCase):
     def test_invoke_streams_text(self, mock_get_runner: MagicMock) -> None:
         mock_runner = MagicMock()
 
-        async def mock_run_async(*, user_id, session_id, new_message):
+        async def mock_run_async(*, user_id, session_id, new_message, state_delta=None):
             yield Event(
                 invocation_id="i1", author="loom_agent",
                 content=types.Content(role="model", parts=[types.Part(text="Hello ")]),
@@ -52,7 +52,7 @@ class TestInvokeHandler(unittest.TestCase):
     def test_invoke_emits_tool_use(self, mock_get_runner: MagicMock) -> None:
         mock_runner = MagicMock()
 
-        async def mock_run_async(*, user_id, session_id, new_message):
+        async def mock_run_async(*, user_id, session_id, new_message, state_delta=None):
             fc = types.FunctionCall(id="call-1", name="search_docs", args={"query": "x"})
             yield Event(
                 invocation_id="i1", author="loom_agent",
@@ -69,7 +69,7 @@ class TestInvokeHandler(unittest.TestCase):
     def test_invoke_emits_interrupt_on_confirmation(self, mock_get_runner: MagicMock) -> None:
         mock_runner = MagicMock()
 
-        async def mock_run_async(*, user_id, session_id, new_message):
+        async def mock_run_async(*, user_id, session_id, new_message, state_delta=None):
             fc = types.FunctionCall(
                 id="confirm-xyz", name="adk_request_confirmation",
                 args={
@@ -97,10 +97,50 @@ class TestInvokeHandler(unittest.TestCase):
         self.assertEqual(interrupt["interrupts"][0]["reason"]["tool_name"], "delete_file")
 
     @patch("src.handler._get_runner")
+    def test_invoke_threads_actor_id_into_state_delta(self, mock_get_runner: MagicMock) -> None:
+        mock_runner = MagicMock()
+        captured = {}
+
+        async def mock_run_async(*, user_id, session_id, new_message, state_delta=None):
+            captured["state_delta"] = state_delta
+            yield Event(
+                invocation_id="i1", author="loom_agent",
+                content=types.Content(role="model", parts=[types.Part(text="hi")]),
+            )
+
+        mock_runner.run_async = mock_run_async
+        mock_get_runner.return_value = mock_runner
+
+        self._run_async(self._collect_events({"session_id": "s1", "actor_id": "a1", "prompt": "hi"}))
+        self.assertEqual(captured["state_delta"], {"actor_id": "a1"})
+
+    @patch("src.handler._get_runner")
+    def test_invoke_threads_dynamic_mcp_servers_into_state_delta(self, mock_get_runner: MagicMock) -> None:
+        mock_runner = MagicMock()
+        captured = {}
+
+        async def mock_run_async(*, user_id, session_id, new_message, state_delta=None):
+            captured["state_delta"] = state_delta
+            yield Event(
+                invocation_id="i1", author="loom_agent",
+                content=types.Content(role="model", parts=[types.Part(text="hi")]),
+            )
+
+        mock_runner.run_async = mock_run_async
+        mock_get_runner.return_value = mock_runner
+
+        dynamic_servers = [{"name": "s1", "enabled": True, "transport": "streamable_http", "url": "https://example.com"}]
+        self._run_async(self._collect_events({
+            "session_id": "s1", "actor_id": "a1", "prompt": "hi",
+            "dynamic_mcp_servers": dynamic_servers,
+        }))
+        self.assertEqual(captured["state_delta"], {"actor_id": "a1", "dynamic_mcp_servers": dynamic_servers})
+
+    @patch("src.handler._get_runner")
     def test_invoke_streams_error_on_exception(self, mock_get_runner: MagicMock) -> None:
         mock_runner = MagicMock()
 
-        async def mock_run_async(*, user_id, session_id, new_message):
+        async def mock_run_async(*, user_id, session_id, new_message, state_delta=None):
             raise RuntimeError("boom")
             yield  # pragma: no cover — makes this an async generator
 

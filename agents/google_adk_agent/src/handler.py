@@ -14,14 +14,16 @@ branching.
 - ADK tool-confirmation (``adk_request_confirmation``) <-> Loom's
   ``interrupt``/``interruptResponse`` schema, including the "trust"
   (auto-approve for the rest of the session) extension
+- Dynamic, per-invocation/per-actor MCP server pooling
+  (``dynamic_mcp_servers`` payload field) — threaded into session state
+  via ``Runner.run_async``'s ``state_delta`` so
+  ``DynamicMcpToolset.get_tools()`` (see ``integrations/mcp_client.py``)
+  can resolve it fresh each invocation
 
 **Deliberately not ported** (see the strands_agent equivalents for what a
 full port would need to match):
 - WebSocket bidirectional MCP elicitation (``@app.websocket`` /
   ``ws_invoke``) — no ADK equivalent event flow was verified for this pass.
-- Dynamic, per-invocation/per-actor MCP server pooling
-  (``dynamic_mcp_servers`` payload field) — only the statically configured
-  servers from deploy-time config are attached.
 - On-behalf-of (OBO) token exchange / ``token_info`` events.
 - Code Interpreter pre-warming.
 """
@@ -141,9 +143,22 @@ async def invoke(payload: dict[str, Any]) -> AsyncGenerator[Any, None]:
         logger.info("Processing invocation session_id=%s actor_id=%s", session_id, actor_id)
         new_message = types.Content(role="user", parts=[types.Part(text=prompt)])
 
+    # Threaded into session state (plain/unprefixed keys land in the
+    # session-scoped bucket, not app- or user-scoped) so
+    # DynamicMcpToolset.get_tools() can read it back during this same
+    # invocation's tool resolution — state_delta is committed before the
+    # agent/tool resolution for this invocation starts (see
+    # integrations/mcp_client.py's module docstring for how this was
+    # verified against Runner._run_node_async).
+    state_delta = {"actor_id": actor_id}
+    dynamic_mcp_servers = payload.get("dynamic_mcp_servers")
+    if dynamic_mcp_servers:
+        state_delta["dynamic_mcp_servers"] = dynamic_mcp_servers
+
     try:
         async for event in runner.run_async(
-            user_id=actor_id, session_id=session_id, new_message=new_message
+            user_id=actor_id, session_id=session_id, new_message=new_message,
+            state_delta=state_delta,
         ):
             for fc in event.get_function_calls():
                 if fc.name == _CONFIRMATION_FUNCTION_NAME:

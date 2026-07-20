@@ -112,7 +112,7 @@ def _parse_auth(data: Optional[dict]) -> Optional[AuthConfig]:
     )
 
 
-def _parse_mcp_servers(data: list[dict]) -> list[MCPServerConfig]:
+def parse_mcp_servers(data: list[dict]) -> list[MCPServerConfig]:
     """Parse MCP server configurations from a list of dictionaries."""
     servers = []
     for entry in data:
@@ -145,7 +145,7 @@ def _parse_integrations(data: Optional[dict]) -> IntegrationsConfig:
     if data is None:
         return IntegrationsConfig()
     return IntegrationsConfig(
-        mcp_servers=_parse_mcp_servers(data.get("mcp_servers", [])),
+        mcp_servers=parse_mcp_servers(data.get("mcp_servers", [])),
         a2a_agents=_parse_a2a_agents(data.get("a2a_agents", [])),
         memory=MemoryConfig(
             enabled=data.get("memory", {}).get("enabled", False),

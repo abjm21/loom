@@ -38,6 +38,12 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
   `interrupt`/`interruptResponse` wire schema — including the same
   "trust for this session" extension the Strands agent supports
   (`src/integrations/approval.py`, `src/handler.py`)
+- Dynamic, per-invocation MCP server pooling (the `dynamic_mcp_servers`
+  payload field) — user-selected connectors resolved fresh per invocation
+  via a `BaseToolset` (`DynamicMcpToolset`) that reads them back out of
+  ADK session state, pooled by `(server_name, actor_id)` so repeated calls
+  from the same actor reuse an existing connection
+  (`src/integrations/mcp_client.py`, `src/handler.py`)
 
 ## What's explicitly NOT implemented yet
 
@@ -49,9 +55,6 @@ role's IAM credentials authenticate automatically); `gemini`, `openai`,
   agents, but token-by-token output doesn't reach the outer conversation.
 - **WebSocket bidirectional MCP elicitation** — no ADK equivalent flow was
   verified for this pass.
-- **Dynamic, per-invocation MCP server pooling** (the `dynamic_mcp_servers`
-  payload field) — only statically configured (deploy-time) servers are
-  attached.
 - **Code Interpreter** — ADK's `BaseCodeExecutor` model differs enough from
   Strands' `AgentCoreCodeInterpreter` tool to need its own design, not a
   mechanical port.

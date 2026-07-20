@@ -17,7 +17,7 @@ from google.adk.models.lite_llm import LiteLlm
 
 from src.config import AgentConfig
 from src.integrations.approval import ApprovalCallback
-from src.integrations.mcp_client import build_mcp_toolsets
+from src.integrations.mcp_client import build_mcp_toolsets, DynamicMcpToolset
 from src.integrations.a2a_client import create_a2a_clients
 from src.integrations.memory import MemoryCallbacks
 from src.integrations.secrets import resolve_secret
@@ -96,6 +96,13 @@ def build_agent(config: AgentConfig) -> tuple[LlmAgent, ApprovalCallback, Memory
         toolsets = build_mcp_toolsets(config.integrations.mcp_servers)
         tools.extend(toolsets)
         logger.info("Loaded %d MCP toolset(s)", len(toolsets))
+
+    # Always present, regardless of whether static MCP servers are
+    # configured — resolves user-selected connectors passed per-invocation
+    # (see handler.py's dynamic_mcp_servers handling), independent of
+    # deploy-time config.
+    static_server_names = {s.name for s in config.integrations.mcp_servers}
+    tools.append(DynamicMcpToolset(static_server_names=static_server_names))
 
     if config.integrations.a2a_agents:
         a2a_tools = create_a2a_clients(config.integrations.a2a_agents)

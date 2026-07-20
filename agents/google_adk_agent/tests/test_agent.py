@@ -49,7 +49,12 @@ class TestBuildAgent(unittest.TestCase):
         config = AgentConfig(system_prompt="You are helpful.", model_id="anthropic.claude-3-sonnet", provider="bedrock")
         agent, approval, memory = build_agent(config)
         self.assertEqual(agent.name, "loom_agent")
-        self.assertEqual(agent.tools, [])
+        # DynamicMcpToolset is always present, regardless of static config
+        # (see agent.py's build_agent — it resolves per-invocation
+        # dynamic_mcp_servers independent of deploy-time MCP servers).
+        self.assertEqual(len(agent.tools), 1)
+        from src.integrations.mcp_client import DynamicMcpToolset
+        self.assertIsInstance(agent.tools[0], DynamicMcpToolset)
         self.assertIsNone(memory.memory_store_id)
 
     def test_build_agent_with_memory_enabled(self) -> None:
