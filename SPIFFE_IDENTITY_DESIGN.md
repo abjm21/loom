@@ -139,6 +139,24 @@ docs) requires an Enterprise trial, not just `docker run kong` — attempting
 to verify via the plugin's source code isn't possible either, since
 Enterprise plugin code isn't published in Kong's public GitHub repo.
 
+**A hands-on Enterprise trial is confirmed feasible and low-friction.** Kong
+Konnect offers a self-service 30-day trial at `cloud.konghq.com` — no credit
+card, no sales call to start. Signing up automatically provisions a Kong
+Gateway Enterprise license to the organization, and Enterprise plugins
+(including the OpenID Connect plugin that hosts Token Exchange) are
+license-gated at the org/Gateway level rather than sold à la carte per
+plugin, which is a strong structural signal Token Exchange would be usable
+under the trial — though no page states that explicitly, so it isn't
+ironclad until someone actually checks the config accepts it. Creating the
+Konnect account itself is an action for whoever owns this decision, not
+something done as part of this design research. Once an org exists, the
+concrete test is straightforward and mirrors the Docker-based log-capture
+test run earlier in this design process: stand up a Kong data plane,
+configure `token_exchange` on the OpenID Connect plugin, and send a request
+with both `subject_token` and a fabricated `actor_token` to see whether
+Kong's admin API accepts or rejects the field — which would settle the
+open question below definitively.
+
 ### Still open — verify before implementation
 
 1. Whether SPIFFE is a first-class input, or works only incidentally because
