@@ -72,7 +72,8 @@ are unconfirmed). Kong's fit is the most explicitly documented of the three:
   independent issuers, no bilateral SPIRE↔GCP federation" requirement —
   SPIRE's AWS-side trust domain and Gemini Enterprise's native trust domain
   are each configured as a separate trusted issuer, and Kong is the only
-  thing that ever needs to trust both.
+  thing that ever needs to trust both. **Confirmed single-party only** —
+  see below; it does not do the subject+actor combination on its own.
 - **Credential injection to the real downstream**: not an MCP/A2A-specific
   feature, but mature base Kong functionality (Upstream OAuth plugin,
   Request-Transformer) — Kong holds and presents its own credential to the
@@ -80,19 +81,47 @@ are unconfirmed). Kong's fit is the most explicitly documented of the three:
   is what makes centralizing every downstream credential at the Gateway
   actually implementable.
 
-### Not yet confirmed — verify before implementation
+### Confirmed since initial draft
 
-1. Whether Kong's Token Exchange performs the actual two-actor OBO
-   combination (user JWT + agent JWT-SVID → one delegated token, per RFC
-   8693 §3's `subject_token`/`actor_token` shape) or only a simpler
-   single-token swap. If the latter, a small custom step to combine the two
-   tokens before Kong's exchange takes over would still be needed.
-2. Whether SPIFFE is a first-class input, or works only incidentally because
+**Kong's Token Exchange is single-party only — it does not do the
+subject+actor combination, and this design needs a custom step because of
+it.** Verified by directly fetching the OpenID Connect plugin's
+configuration reference three independent ways (the general reference page,
+its `#token_exchange` anchor specifically, and a community forum thread) —
+all three agree the documented `config.token_exchange` schema contains only
+`cache.enabled`/`cache.ttl`, `request.audience`/`empty_audience`/`scopes`/
+`empty_scopes`, and `subject_token_issuers`. **No `actor_token` or
+`actor_token_type` field exists anywhere in the schema.** (An earlier search
+result had claimed specific `actor_token_source`/`actor_token_header`
+fields; a targeted follow-up search couldn't corroborate that at all against
+three independent direct fetches, so it's being treated as a spurious
+result, not a real finding.)
+
+Consequence for the design: Kong's exchange re-scopes/re-audiences/routes by
+trusted issuer, but does not combine a user JWT with the agent's JWT-SVID
+into one delegated token on its own. **The identity-exchange endpoint (or
+another small custom component) needs to perform that combination first** —
+e.g. minting a token carrying the user's identity as `sub` and the agent's
+SPIFFE ID as an `act` claim (RFC 8693's own convention for actor
+delegation) — before handing the result to Kong for validation and routing.
+
+**Also confirmed: Token Exchange is a Kong Enterprise-tier feature**
+(`tier: enterprise` on both the reference and changelog pages, introduced in
+3.14.0.0), not available in the OSS/community edition. Two consequences:
+this needs to be budgeted as a licensing cost, not just an infra decision;
+and a hands-on test of the exchange behavior (rather than reasoning from
+docs) requires an Enterprise trial, not just `docker run kong` — attempting
+to verify via the plugin's source code isn't possible either, since
+Enterprise plugin code isn't published in Kong's public GitHub repo.
+
+### Still open — verify before implementation
+
+1. Whether SPIFFE is a first-class input, or works only incidentally because
    a JWT-SVID is structurally an ordinary JWT satisfying "trusted issuer,
    valid signature." Likely fine either way, but not confirmed.
-3. Whether Gemini Enterprise's native SVID issuance is reachable as a
+2. Whether Gemini Enterprise's native SVID issuance is reachable as a
    standard Workload API at a known socket path.
-4. Packaging `spiffe_helper.py` as genuinely shared across Strands' and
+3. Packaging `spiffe_helper.py` as genuinely shared across Strands' and
    ADK's independently-managed `uv` venvs (this repo's convention is one
    venv per agent — see root `CLAUDE.md`).
 
