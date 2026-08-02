@@ -27,8 +27,24 @@ required (see "What this design does not need," below).
 
 ## How an agent gets a JWT-SVID
 
-**GCP-hosted (Gemini Enterprise):** native — the platform hands the agent a
-JWT-SVID directly. No custom code needed on this side.
+**GCP-hosted (Gemini Enterprise):** confirmed real and GA — "Agent Identity"
+auto-provisions a SPIFFE-formatted identity (`spiffe://TRUST_DOMAIN/resources/
+SERVICE/RESOURCE_PATH`) with an auto-rotated X.509 certificate, no long-lived
+keys. **Not accessed as a raw, portable SPIFFE Workload API socket, though —
+this was assumed and is now confirmed wrong.** It's mediated by a documented
+"Agent Identity auth manager" in the Agent Platform SDK: Google Cloud API
+access is automatic (access tokens bound to the agent's cert), but access to
+external/non-Google services goes through a config-driven "auth provider"
+registration system (API keys, OAuth client credentials, or 3-legged OAuth
+for delegated end-user tokens) — the same shape already used for Slack/
+Jira/GitHub-style integrations. No SDK reference, sample, or doc found shows
+a method for extracting the raw SVID for use with an arbitrary relying
+party. The practical implication: reaching Kong from a GCP-hosted agent
+likely means **registering Kong as a configured auth provider in Gemini
+Enterprise's own identity settings**, not a symmetric "read the SVID from a
+socket" code path — and whether that registered-provider flow actually
+produces a SPIFFE-shaped credential or just an ordinary OAuth token is
+unconfirmed (see "Still open," below).
 
 **AWS-hosted (AgentCore):** AgentCore Runtime is a single opaque container
 per session with no sidecar, DaemonSet, or host-volume-mount support, so no
@@ -48,9 +64,18 @@ local SPIFFE Workload API socket is available. Instead:
    cold start regardless of caching; without caching for the SVID's full
    lifetime it would repeat on every call within a session too.
 
-A shared `spiffe_helper.py` module implements both paths: check for a local
-Workload API socket (GCP), else do the IAM/STS exchange (AWS). Same helper
-shape on both clouds.
+**The two paths are not symmetric, which revises an earlier claim in this
+doc.** `spiffe_helper.py` was originally planned as one shared module
+branching on "does a local socket exist" — that assumed a portable Workload
+API on both clouds. AWS genuinely has a code-driven path (sign STS request,
+exchange, cache). GCP's confirmed mechanism is platform-configuration-driven
+(register an auth provider, let the SDK's auth manager handle acquisition)
+rather than a generic socket read. `spiffe_helper.py` likely still makes
+sense as the AWS-side implementation; the GCP side is more likely to be "use
+the Agent Platform SDK's auth-manager-issued credential for the registered
+Kong provider" than a portable SPIFFE client call — this needs to be
+reflected in "Code changes implied" once the auth-provider mechanics are
+confirmed.
 
 ## Why Kong AI Gateway
 
@@ -119,11 +144,21 @@ Enterprise plugin code isn't published in Kong's public GitHub repo.
 1. Whether SPIFFE is a first-class input, or works only incidentally because
    a JWT-SVID is structurally an ordinary JWT satisfying "trusted issuer,
    valid signature." Likely fine either way, but not confirmed.
-2. Whether Gemini Enterprise's native SVID issuance is reachable as a
-   standard Workload API at a known socket path.
+2. **(Refined, not resolved)** Whether registering Kong as an "auth
+   provider" in Gemini Enterprise's Agent Identity settings actually yields
+   a SPIFFE-shaped credential (something bound to the agent's
+   `spiffe://...` identity, verifiable the same way as the AWS-side
+   JWT-SVID) or just an ordinary OAuth access/API-key token indistinguishable
+   from any other third-party integration. This determines whether Kong can
+   validate GCP-hosted agents via the same `subject_token_issuers` trust
+   mechanism as AWS-hosted ones, or needs separate handling. No SDK
+   reference, sample, or doc found answers this — needs either deeper SDK
+   source inspection or a hands-on trial.
 3. Packaging `spiffe_helper.py` as genuinely shared across Strands' and
    ADK's independently-managed `uv` venvs (this repo's convention is one
-   venv per agent — see root `CLAUDE.md`).
+   venv per agent — see root `CLAUDE.md`) — and now, given the finding
+   above, whether a shared module even makes sense given the AWS and GCP
+   paths are structurally different rather than symmetric.
 
 ## What this design does not need
 
